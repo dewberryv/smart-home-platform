@@ -1,0 +1,573 @@
+openapi: 3.1.0
+info:
+  title: telemetry-service
+  version: 1.0.0
+  description: 'Показания датчиков: температура, влажность, освещённость, движение. Принимает показания
+    от любого источника (симулятор, ручной ввод, реальные датчики), хранит историю и последний снимок.
+
+
+    **Публикует события:** telemetry.reading-recorded.{source}.
+
+
+    **Подписан на события:** home.home-created, home.home-deleted.'
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+- url: http://localhost:8080
+  description: Через API Gateway (публичные эндпоинты)
+- url: http://telemetry-service:8003
+  description: Внутренняя docker-сеть (internal-эндпоинты)
+tags:
+- name: public
+  description: Эндпоинты для клиента, доступны только через API Gateway
+- name: internal
+  description: Эндпоинты для других сервисов, снаружи системы недоступны
+security:
+- bearerAuth: []
+paths:
+  /api/v1/homes/{homeId}/readings:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    post:
+      tags:
+      - public
+      operationId: recordReading
+      summary: Записать показание
+      description: 'Сохраняет показание, обновляет последний снимок и публикует telemetry.reading-recorded.{source}.
+        Источником может быть симулятор, ручной ввод или реальный датчик: сервису это безразлично.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadingCreate'
+            example:
+              source: simulation
+              temperature: 26.4
+              humidity: 48.5
+              light: 62
+              motion: false
+      responses:
+        '201':
+          description: Показание записано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reading'
+              example:
+                id: b2e0c7f4-1a93-4f0d-8c6e-7d25a1e9f310
+                homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                source: simulation
+                occurredAt: '2026-11-15T14:32:07Z'
+                temperature: 26.4
+                humidity: 48.5
+                light: 62
+                motion: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    get:
+      tags:
+      - public
+      operationId: listReadings
+      summary: История показаний
+      description: Показания дома за интервал времени, новые сначала. Хранятся 30 дней.
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
+      - name: from
+        in: query
+        description: Начало интервала
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        description: Конец интервала
+        schema:
+          type: string
+          format: date-time
+      responses:
+        '200':
+          description: Страница показаний
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadingPage'
+              example:
+                items:
+                - id: b2e0c7f4-1a93-4f0d-8c6e-7d25a1e9f310
+                  homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  source: simulation
+                  occurredAt: '2026-11-15T14:32:07Z'
+                  temperature: 26.4
+                  humidity: 48.5
+                  light: 62
+                  motion: false
+                page: 1
+                size: 20
+                totalItems: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/homes/{homeId}/readings/latest:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - public
+      operationId: getLatestSnapshot
+      summary: Текущие показания дома
+      description: Последний снимок всех метрик (читается из Redis).
+      responses:
+        '200':
+          description: Снимок показаний
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+              example:
+                homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                temperature: 26.4
+                humidity: 48.5
+                light: 62
+                motion: false
+                updatedAt: '2026-11-15T14:32:07Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/v1/homes/{homeId}/readings/latest:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - internal
+      operationId: getLatestSnapshotInternal
+      summary: Последний снимок (для automation-service)
+      description: Используется automation-service при «холодном старте» дома, пока у него нет собственной
+        копии снимка.
+      responses:
+        '200':
+          description: Снимок показаний
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Snapshot'
+              example:
+                homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                temperature: 26.4
+                humidity: 48.5
+                light: 62
+                motion: false
+                updatedAt: '2026-11-15T14:32:07Z'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT, выданный Keycloak. Проверяется на API Gateway.
+  parameters:
+    HomeId:
+      name: homeId
+      in: path
+      required: true
+      description: Идентификатор дома
+      schema:
+        type: string
+        format: uuid
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор устройства
+      schema:
+        type: string
+        format: uuid
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      description: Идентификатор правила
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      description: Номер страницы, начиная с 1
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Size:
+      name: size
+      in: query
+      description: Размер страницы
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ операции (UUID). Повтор запроса с тем же ключом и тем же телом возвращает
+        прежний результат и не выполняет операцию повторно. Тот же ключ с другим телом даёт 409.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/bad-request
+            title: Некорректный запрос
+            status: 400
+            detail: Отсутствует обязательный заголовок Idempotency-Key
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Unauthorized:
+      description: Нет или недействителен токен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/unauthorized
+            title: Не авторизован
+            status: 401
+            detail: Токен отсутствует или просрочен
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Forbidden:
+      description: Дом принадлежит другому пользователю
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/forbidden
+            title: Доступ запрещён
+            status: 403
+            detail: Дом не принадлежит текущему пользователю
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    NotFound:
+      description: Объект не найден
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/not-found
+            title: Не найдено
+            status: 404
+            detail: Объект с указанным идентификатором не существует
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Conflict:
+      description: Конфликт состояния или повторное использование Idempotency-Key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/conflict
+            title: Конфликт
+            status: 409
+            detail: Idempotency-Key уже использован с другим телом запроса
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Unprocessable:
+      description: Запрос корректен по форме, но не проходит проверку
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/validation-error
+            title: Ошибка валидации
+            status: 422
+            detail: Значение поля не допустимо
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+  schemas:
+    Problem:
+      type: object
+      description: Единая модель ошибки (RFC 9457) для всех сервисов
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Идентификатор вида ошибки
+        title:
+          type: string
+          description: Краткое описание
+        status:
+          type: integer
+          description: HTTP-код
+        detail:
+          type: string
+          description: Подробности для пользователя или разработчика
+        instance:
+          type: string
+          description: Путь запроса, на котором возникла ошибка
+        traceId:
+          type: string
+          description: Идентификатор для поиска в логах
+    EventEnvelope:
+      type: object
+      description: Общий конверт всех сообщений в RabbitMQ (exchange smarthome.events)
+      required:
+      - eventId
+      - eventType
+      - schemaVersion
+      - occurredAt
+      - correlationId
+      - payload
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Уникальный идентификатор. По нему подписчик отбрасывает дубликаты
+        eventType:
+          type: string
+          description: Тип события
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Версия схемы payload
+        occurredAt:
+          type: string
+          format: date-time
+          description: Когда событие произошло
+        correlationId:
+          type: string
+          format: uuid
+          description: Сквозной идентификатор цепочки событий одного сценария
+        payload:
+          type: object
+          description: Полезная нагрузка
+    ReadingSource:
+      type: string
+      enum:
+      - sensor
+      - simulation
+      - manual
+      description: sensor = датчик, simulation = симулятор, manual = ручной ввод пользователя
+    ReadingCreate:
+      type: object
+      required:
+      - source
+      description: Хотя бы одна метрика обязательна
+      properties:
+        source:
+          $ref: '#/components/schemas/ReadingSource'
+        occurredAt:
+          type: string
+          format: date-time
+          description: Время измерения; если не указано, берётся время приёма
+        temperature:
+          type: number
+          minimum: -50
+          maximum: 80
+          description: Температура, °C
+        humidity:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Влажность, %
+        light:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Освещённость, условные единицы 0-100
+        motion:
+          type: boolean
+          description: Есть ли движение
+      anyOf:
+      - required:
+        - temperature
+      - required:
+        - humidity
+      - required:
+        - light
+      - required:
+        - motion
+    Reading:
+      type: object
+      required:
+      - id
+      - homeId
+      - source
+      - occurredAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        homeId:
+          type: string
+          format: uuid
+        source:
+          $ref: '#/components/schemas/ReadingSource'
+        occurredAt:
+          type: string
+          format: date-time
+        temperature:
+          type: number
+          minimum: -50
+          maximum: 80
+          description: Температура, °C
+        humidity:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Влажность, %
+        light:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Освещённость, условные единицы 0-100
+        motion:
+          type: boolean
+          description: Есть ли движение
+    Snapshot:
+      type: object
+      required:
+      - homeId
+      - updatedAt
+      description: Последние известные значения всех метрик дома
+      properties:
+        homeId:
+          type: string
+          format: uuid
+        temperature:
+          type: number
+          minimum: -50
+          maximum: 80
+          description: Температура, °C
+        humidity:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Влажность, %
+        light:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Освещённость, условные единицы 0-100
+        motion:
+          type: boolean
+          description: Есть ли движение
+        updatedAt:
+          type: string
+          format: date-time
+    ReadingPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - totalItems
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reading'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+    ReadingRecordedEvent:
+      description: 'Новое показание. Routing key = telemetry.reading-recorded.{source}: automation-service
+        подписан на все источники, journal-service только на manual. Метрики, которых нет в показании,
+        отсутствуют в payload.'
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: telemetry.reading-recorded
+          payload:
+            type: object
+            required:
+            - readingId
+            - homeId
+            - source
+            properties:
+              readingId:
+                type: string
+                format: uuid
+              homeId:
+                type: string
+                format: uuid
+              source:
+                $ref: '#/components/schemas/ReadingSource'
+              temperature:
+                type: number
+                minimum: -50
+                maximum: 80
+                description: Температура, °C
+              humidity:
+                type: number
+                minimum: 0
+                maximum: 100
+                description: Влажность, %
+              light:
+                type: integer
+                minimum: 0
+                maximum: 100
+                description: Освещённость, условные единицы 0-100
+              motion:
+                type: boolean
+                description: Есть ли движение
+      example:
+        eventId: 9faae3af-5aa6-59f8-8e9d-6f82148cb3ee
+        eventType: telemetry.reading-recorded
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          readingId: b2e0c7f4-1a93-4f0d-8c6e-7d25a1e9f310
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          source: simulation
+          temperature: 26.4
+          humidity: 48.5
+          light: 62
+          motion: false
+x-events:
+- routingKey: telemetry.reading-recorded.{source}
+  schema: '#/components/schemas/ReadingRecordedEvent'
+  subscribers:
+  - automation-service (все источники)
+  - journal-service (только manual)

@@ -1,0 +1,820 @@
+openapi: 3.1.0
+info:
+  title: rules-service
+  version: 1.0.0
+  description: 'Правила автоматизации и проверка конфликтов. Логика поиска дубликатов и конфликтов перенесена
+    из rules_engine.py прототипа (пересечение числовых промежутков условий).
+
+
+    **Публикует события:** rules.rule-created, rules.rule-deleted, rules.conflicts-resolved.
+
+
+    **Подписан на события:** home.device-removed, home.home-created, home.home-deleted.'
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+- url: http://localhost:8080
+  description: Через API Gateway (публичные эндпоинты)
+- url: http://rules-service:8002
+  description: Внутренняя docker-сеть (internal-эндпоинты)
+tags:
+- name: public
+  description: Эндпоинты для клиента, доступны только через API Gateway
+- name: internal
+  description: Эндпоинты для других сервисов, снаружи системы недоступны
+security:
+- bearerAuth: []
+paths:
+  /api/v1/homes/{homeId}/rules:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - public
+      operationId: listRules
+      summary: Список правил дома
+      description: Все правила дома.
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Страница правил
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RulePage'
+              example:
+                items:
+                - id: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+                  homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                  action: turn_on
+                  conditions:
+                    temperature: '>25'
+                    timeOfDay: day
+                  timerMinutes: 30
+                  createdAt: '2026-11-15T14:32:07Z'
+                page: 1
+                size: 20
+                totalItems: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - public
+      operationId: createRule
+      summary: Создать правило
+      description: 'Порядок проверок как в прототипе: 1) устройство существует в доме (вызов home-service);
+        2) полный дубликат даёт 409 (duplicate-rule); 3) конфликт с существующими правилами даёт 409 (rule-conflict)
+        со списком conflictingRuleIds, если onConflict = reject; при onConflict = replace конфликтующие
+        правила удаляются. Удаление и создание выполняются в одной транзакции вместе с записью событий
+        в outbox.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleCreate'
+            example:
+              deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+              action: turn_on
+              conditions:
+                temperature: '>25'
+                timeOfDay: day
+              timerMinutes: 30
+              onConflict: reject
+      responses:
+        '201':
+          description: Правило создано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuleCreateResult'
+              example:
+                rule:
+                  id: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+                  homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                  action: turn_on
+                  conditions:
+                    temperature: '>25'
+                    timeOfDay: day
+                  timerMinutes: 30
+                  createdAt: '2026-11-15T14:32:07Z'
+                replacedRuleIds: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /api/v1/homes/{homeId}/rules/{ruleId}:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    - $ref: '#/components/parameters/RuleId'
+    get:
+      tags:
+      - public
+      operationId: getRule
+      summary: Получить правило
+      description: Одно правило.
+      responses:
+        '200':
+          description: Правило
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+              example:
+                id: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+                homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                action: turn_on
+                conditions:
+                  temperature: '>25'
+                  timeOfDay: day
+                timerMinutes: 30
+                createdAt: '2026-11-15T14:32:07Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - public
+      operationId: deleteRule
+      summary: Удалить правило
+      description: Публикует rules.rule-deleted.
+      responses:
+        '204':
+          description: Правило удалено
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/homes/{homeId}/rules/conflicts:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - public
+      operationId: listConflicts
+      summary: Найти конфликтующие правила
+      description: Все пары правил, которые могут сработать одновременно и дают противоположное действие
+        для одного устройства (аналог кнопки «Проверить конфликты» в прототипе).
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Страница конфликтов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConflictPage'
+              example:
+                items:
+                - ruleAId: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+                  ruleBId: c1d2e3f4-0a1b-4c2d-8e3f-5a6b7c8d9e0f
+                  conditions:
+                  - температура
+                  - время суток
+                page: 1
+                size: 20
+                totalItems: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/homes/{homeId}/rules/conflicts/resolutions:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    post:
+      tags:
+      - public
+      operationId: resolveConflicts
+      summary: Разрешить конфликты
+      description: 'Для каждой пары указывается, какие правила оставить. Оставлено одно: другое удаляется.
+        Не оставлено ни одного: удаляются оба. Оставлены оба: ничего не удаляется. Публикует rules.rule-deleted
+        для каждого удалённого правила и rules.conflicts-resolved.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResolveRequest'
+            example:
+              resolutions:
+              - ruleAId: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+                ruleBId: c1d2e3f4-0a1b-4c2d-8e3f-5a6b7c8d9e0f
+                keepA: true
+                keepB: false
+      responses:
+        '200':
+          description: Конфликты разрешены
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResolveResult'
+              example:
+                removedRuleIds:
+                - c1d2e3f4-0a1b-4c2d-8e3f-5a6b7c8d9e0f
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /internal/v1/homes/{homeId}/rules:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - internal
+      operationId: listRulesInternal
+      summary: Правила дома (для automation-service)
+      description: Первичная загрузка копии правил в automation-service. Дальше копия обновляется по событиям
+        rules.rule-created и rules.rule-deleted.
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Страница правил
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RulePage'
+              example:
+                items:
+                - id: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+                  homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                  action: turn_on
+                  conditions:
+                    temperature: '>25'
+                    timeOfDay: day
+                  timerMinutes: 30
+                  createdAt: '2026-11-15T14:32:07Z'
+                page: 1
+                size: 20
+                totalItems: 1
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT, выданный Keycloak. Проверяется на API Gateway.
+  parameters:
+    HomeId:
+      name: homeId
+      in: path
+      required: true
+      description: Идентификатор дома
+      schema:
+        type: string
+        format: uuid
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор устройства
+      schema:
+        type: string
+        format: uuid
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      description: Идентификатор правила
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      description: Номер страницы, начиная с 1
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Size:
+      name: size
+      in: query
+      description: Размер страницы
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ операции (UUID). Повтор запроса с тем же ключом и тем же телом возвращает
+        прежний результат и не выполняет операцию повторно. Тот же ключ с другим телом даёт 409.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/bad-request
+            title: Некорректный запрос
+            status: 400
+            detail: Отсутствует обязательный заголовок Idempotency-Key
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Unauthorized:
+      description: Нет или недействителен токен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/unauthorized
+            title: Не авторизован
+            status: 401
+            detail: Токен отсутствует или просрочен
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Forbidden:
+      description: Дом принадлежит другому пользователю
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/forbidden
+            title: Доступ запрещён
+            status: 403
+            detail: Дом не принадлежит текущему пользователю
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    NotFound:
+      description: Объект не найден
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/not-found
+            title: Не найдено
+            status: 404
+            detail: Объект с указанным идентификатором не существует
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Conflict:
+      description: Дубликат правила, конфликт с существующими правилами или повторное использование Idempotency-Key
+      content:
+        application/problem+json:
+          schema:
+            oneOf:
+            - $ref: '#/components/schemas/Problem'
+            - $ref: '#/components/schemas/RuleConflictProblem'
+          example:
+            type: https://smarthome.example/problems/rule-conflict
+            title: Конфликт правил
+            status: 409
+            detail: Новое правило может сработать одновременно с правилом, дающим противоположное действие
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+            conflictingRuleIds:
+            - c1d2e3f4-0a1b-4c2d-8e3f-5a6b7c8d9e0f
+    Unprocessable:
+      description: Запрос корректен по форме, но не проходит проверку
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/validation-error
+            title: Ошибка валидации
+            status: 422
+            detail: Значение поля не допустимо
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+  schemas:
+    Problem:
+      type: object
+      description: Единая модель ошибки (RFC 9457) для всех сервисов
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Идентификатор вида ошибки
+        title:
+          type: string
+          description: Краткое описание
+        status:
+          type: integer
+          description: HTTP-код
+        detail:
+          type: string
+          description: Подробности для пользователя или разработчика
+        instance:
+          type: string
+          description: Путь запроса, на котором возникла ошибка
+        traceId:
+          type: string
+          description: Идентификатор для поиска в логах
+    EventEnvelope:
+      type: object
+      description: Общий конверт всех сообщений в RabbitMQ (exchange smarthome.events)
+      required:
+      - eventId
+      - eventType
+      - schemaVersion
+      - occurredAt
+      - correlationId
+      - payload
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Уникальный идентификатор. По нему подписчик отбрасывает дубликаты
+        eventType:
+          type: string
+          description: Тип события
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Версия схемы payload
+        occurredAt:
+          type: string
+          format: date-time
+          description: Когда событие произошло
+        correlationId:
+          type: string
+          format: uuid
+          description: Сквозной идентификатор цепочки событий одного сценария
+        payload:
+          type: object
+          description: Полезная нагрузка
+    RuleAction:
+      type: string
+      enum:
+      - turn_on
+      - turn_off
+      description: turn_on = включить, turn_off = выключить
+    Conditions:
+      type: object
+      description: 'Условия связаны через «И». Пустой набор допустим: правило сработает всегда.'
+      properties:
+        temperature:
+          type: string
+          pattern: ^(>=|<=|>|<|=)-?\d+(\.\d+)?$
+          description: Оператор и число, например ">25" или "<=40.5"
+        humidity:
+          type: string
+          pattern: ^(>=|<=|>|<|=)-?\d+(\.\d+)?$
+          description: Оператор и число, например ">25" или "<=40.5"
+        light:
+          type: string
+          pattern: ^(>=|<=|>|<|=)-?\d+(\.\d+)?$
+          description: Оператор и число, например ">25" или "<=40.5"
+        timeOfDay:
+          type: string
+          enum:
+          - morning
+          - day
+          - evening
+          - night
+          description: morning 6-12, day 12-18, evening 18-23, night остальное время
+        motion:
+          type: boolean
+          description: true = движение есть
+    Rule:
+      type: object
+      required:
+      - id
+      - homeId
+      - deviceId
+      - action
+      - conditions
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        homeId:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        action:
+          $ref: '#/components/schemas/RuleAction'
+        conditions:
+          $ref: '#/components/schemas/Conditions'
+        timerMinutes:
+          type: integer
+          minimum: 1
+          description: Если задан, по истечении времени выполняется обратное действие
+        createdAt:
+          type: string
+          format: date-time
+    RuleCreate:
+      type: object
+      required:
+      - deviceId
+      - action
+      - conditions
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        action:
+          $ref: '#/components/schemas/RuleAction'
+        conditions:
+          $ref: '#/components/schemas/Conditions'
+        timerMinutes:
+          type: integer
+          minimum: 1
+        onConflict:
+          type: string
+          enum:
+          - reject
+          - replace
+          default: reject
+          description: 'reject: при конфликте вернуть 409. replace: удалить конфликтующие правила и создать
+            новое (как ответ «Да» в диалоге прототипа)'
+    RuleCreateResult:
+      type: object
+      required:
+      - rule
+      - replacedRuleIds
+      properties:
+        rule:
+          $ref: '#/components/schemas/Rule'
+        replacedRuleIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+    RuleConflictProblem:
+      allOf:
+      - $ref: '#/components/schemas/Problem'
+      - type: object
+        properties:
+          conflictingRuleIds:
+            type: array
+            items:
+              type: string
+              format: uuid
+            description: Правила, которые могут сработать одновременно с новым и дают противоположное
+              действие для того же устройства
+    Conflict:
+      type: object
+      required:
+      - ruleAId
+      - ruleBId
+      - conditions
+      properties:
+        ruleAId:
+          type: string
+          format: uuid
+        ruleBId:
+          type: string
+          format: uuid
+        conditions:
+          type: array
+          items:
+            type: string
+          description: Названия условий, которые задают хотя бы одно из правил
+    ResolutionItem:
+      type: object
+      required:
+      - ruleAId
+      - ruleBId
+      - keepA
+      - keepB
+      properties:
+        ruleAId:
+          type: string
+          format: uuid
+        ruleBId:
+          type: string
+          format: uuid
+        keepA:
+          type: boolean
+          description: Оставить правило A
+        keepB:
+          type: boolean
+          description: Оставить правило B
+    ResolveRequest:
+      type: object
+      required:
+      - resolutions
+      properties:
+        resolutions:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ResolutionItem'
+    ResolveResult:
+      type: object
+      required:
+      - removedRuleIds
+      properties:
+        removedRuleIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+    RulePage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - totalItems
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Rule'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+    ConflictPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - totalItems
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Conflict'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+    RuleCreatedEvent:
+      description: 'Правило создано. В payload полное правило: automation-service обновляет по нему свою
+        копию.'
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: rules.rule-created
+          payload:
+            type: object
+            required:
+            - rule
+            properties:
+              rule:
+                $ref: '#/components/schemas/Rule'
+      example:
+        eventId: aa2bd98c-d258-536b-aed5-b45197315833
+        eventType: rules.rule-created
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          rule:
+            id: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+            homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+            deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+            action: turn_on
+            conditions:
+              temperature: '>25'
+              timeOfDay: day
+            timerMinutes: 30
+            createdAt: '2026-11-15T14:32:07Z'
+    RuleDeletedEvent:
+      description: Правило удалено.
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: rules.rule-deleted
+          payload:
+            type: object
+            required:
+            - homeId
+            - ruleId
+            - reason
+            properties:
+              homeId:
+                type: string
+                format: uuid
+              ruleId:
+                type: string
+                format: uuid
+              reason:
+                type: string
+                enum:
+                - deleted_by_user
+                - replaced
+                - conflict_resolution
+                - device_removed
+                description: Причина удаления
+      example:
+        eventId: f72d0707-dbec-564c-8daf-700c85e8b3f2
+        eventType: rules.rule-deleted
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          ruleId: c1d2e3f4-0a1b-4c2d-8e3f-5a6b7c8d9e0f
+          reason: replaced
+    ConflictsResolvedEvent:
+      description: Пользователь разрешил конфликты правил.
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: rules.conflicts-resolved
+          payload:
+            type: object
+            required:
+            - homeId
+            - removedRuleIds
+            properties:
+              homeId:
+                type: string
+                format: uuid
+              removedRuleIds:
+                type: array
+                items:
+                  type: string
+                  format: uuid
+      example:
+        eventId: ece3129e-c7d3-54db-9b4c-43eb2988c48e
+        eventType: rules.conflicts-resolved
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          removedRuleIds:
+          - c1d2e3f4-0a1b-4c2d-8e3f-5a6b7c8d9e0f
+x-events:
+- routingKey: rules.rule-created
+  schema: '#/components/schemas/RuleCreatedEvent'
+  subscribers:
+  - automation-service
+  - journal-service
+- routingKey: rules.rule-deleted
+  schema: '#/components/schemas/RuleDeletedEvent'
+  subscribers:
+  - automation-service
+  - journal-service
+- routingKey: rules.conflicts-resolved
+  schema: '#/components/schemas/ConflictsResolvedEvent'
+  subscribers:
+  - journal-service

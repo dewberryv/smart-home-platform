@@ -1,0 +1,400 @@
+openapi: 3.1.0
+info:
+  title: journal-service
+  version: 1.0.0
+  description: 'Журнал действий дома (аналог вкладки «Лог действий» прототипа): собирает записи из событий
+    других сервисов, отдаёт список, выгружает в текстовый файл и очищает. Хранит не более 1000 последних
+    записей на дом. Сам события не публикует, его сбой не влияет на исполнение правил.
+
+
+    **Подписан на события:** home.*, rules.*, automation.*, telemetry.reading-recorded.manual.'
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+- url: http://localhost:8080
+  description: Через API Gateway (публичные эндпоинты)
+- url: http://journal-service:8005
+  description: Внутренняя docker-сеть (internal-эндпоинты)
+tags:
+- name: public
+  description: Эндпоинты для клиента, доступны только через API Gateway
+- name: internal
+  description: Эндпоинты для других сервисов, снаружи системы недоступны
+security:
+- bearerAuth: []
+paths:
+  /api/v1/homes/{homeId}/journal:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - public
+      operationId: listJournal
+      summary: Записи журнала
+      description: Записи дома, новые сначала, с фильтрами по типу и времени.
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
+      - name: type
+        in: query
+        description: Фильтр по типу записи
+        schema:
+          $ref: '#/components/schemas/EntryType'
+      - name: from
+        in: query
+        description: Начало интервала
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        description: Конец интервала
+        schema:
+          type: string
+          format: date-time
+      responses:
+        '200':
+          description: Страница записей
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JournalPage'
+              example:
+                items:
+                - id: 6553f1a2b9c4d70012a3b4c5
+                  homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  type: RULE_FIRED
+                  message: 'Выполнено: включить Кондиционер в гостиной'
+                  details:
+                    ruleId: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+                    deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                    action: turn_on
+                  correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+                  occurredAt: '2026-11-15T14:32:07Z'
+                page: 1
+                size: 20
+                totalItems: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - public
+      operationId: clearJournal
+      summary: Очистить журнал
+      description: Удаляет все записи дома и добавляет одну запись JOURNAL_CLEARED (как «Лог очищен» в
+        прототипе).
+      responses:
+        '204':
+          description: Журнал очищен
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/homes/{homeId}/journal/export:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - public
+      operationId: exportJournal
+      summary: Выгрузить журнал в текстовый файл
+      description: 'Формат строк как в прототипе: [ЧЧ:ММ:СС] сообщение. Ответ отдаётся как вложение.'
+      responses:
+        '200':
+          description: Текстовый файл с записями журнала
+          headers:
+            Content-Disposition:
+              description: Имя файла для скачивания
+              schema:
+                type: string
+                example: attachment; filename="smart_home_log_20261115_143207.txt"
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: '[14:32:07] Выполнено: включить Кондиционер в гостиной
+
+                [14:32:07] Запущен таймер: Кондиционер в гостиной, включить на 30 минут
+
+                '
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT, выданный Keycloak. Проверяется на API Gateway.
+  parameters:
+    HomeId:
+      name: homeId
+      in: path
+      required: true
+      description: Идентификатор дома
+      schema:
+        type: string
+        format: uuid
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор устройства
+      schema:
+        type: string
+        format: uuid
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      description: Идентификатор правила
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      description: Номер страницы, начиная с 1
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Size:
+      name: size
+      in: query
+      description: Размер страницы
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ операции (UUID). Повтор запроса с тем же ключом и тем же телом возвращает
+        прежний результат и не выполняет операцию повторно. Тот же ключ с другим телом даёт 409.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/bad-request
+            title: Некорректный запрос
+            status: 400
+            detail: Отсутствует обязательный заголовок Idempotency-Key
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Unauthorized:
+      description: Нет или недействителен токен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/unauthorized
+            title: Не авторизован
+            status: 401
+            detail: Токен отсутствует или просрочен
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Forbidden:
+      description: Дом принадлежит другому пользователю
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/forbidden
+            title: Доступ запрещён
+            status: 403
+            detail: Дом не принадлежит текущему пользователю
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    NotFound:
+      description: Объект не найден
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/not-found
+            title: Не найдено
+            status: 404
+            detail: Объект с указанным идентификатором не существует
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Conflict:
+      description: Конфликт состояния или повторное использование Idempotency-Key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/conflict
+            title: Конфликт
+            status: 409
+            detail: Idempotency-Key уже использован с другим телом запроса
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Unprocessable:
+      description: Запрос корректен по форме, но не проходит проверку
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/validation-error
+            title: Ошибка валидации
+            status: 422
+            detail: Значение поля не допустимо
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+  schemas:
+    Problem:
+      type: object
+      description: Единая модель ошибки (RFC 9457) для всех сервисов
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Идентификатор вида ошибки
+        title:
+          type: string
+          description: Краткое описание
+        status:
+          type: integer
+          description: HTTP-код
+        detail:
+          type: string
+          description: Подробности для пользователя или разработчика
+        instance:
+          type: string
+          description: Путь запроса, на котором возникла ошибка
+        traceId:
+          type: string
+          description: Идентификатор для поиска в логах
+    EventEnvelope:
+      type: object
+      description: Общий конверт всех сообщений в RabbitMQ (exchange smarthome.events)
+      required:
+      - eventId
+      - eventType
+      - schemaVersion
+      - occurredAt
+      - correlationId
+      - payload
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Уникальный идентификатор. По нему подписчик отбрасывает дубликаты
+        eventType:
+          type: string
+          description: Тип события
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Версия схемы payload
+        occurredAt:
+          type: string
+          format: date-time
+          description: Когда событие произошло
+        correlationId:
+          type: string
+          format: uuid
+          description: Сквозной идентификатор цепочки событий одного сценария
+        payload:
+          type: object
+          description: Полезная нагрузка
+    EntryType:
+      type: string
+      enum:
+      - RULE_CREATED
+      - RULE_DELETED
+      - CONFLICTS_RESOLVED
+      - RULE_FIRED
+      - TIMER_STARTED
+      - TIMER_EXTENDED
+      - TIMER_EXPIRED
+      - COMMAND_FAILED
+      - DEVICE_STATE_CHANGED
+      - MANUAL_READING
+      - JOURNAL_CLEARED
+    JournalEntry:
+      type: object
+      required:
+      - id
+      - homeId
+      - type
+      - message
+      - occurredAt
+      properties:
+        id:
+          type: string
+          description: Идентификатор документа
+        homeId:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/EntryType'
+        message:
+          type: string
+          description: Готовая строка для показа пользователю
+        details:
+          type: object
+          additionalProperties: true
+          description: Данные события; структура зависит от типа записи
+        correlationId:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+    JournalPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - totalItems
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/JournalEntry'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+x-subscribes:
+- routingKey: home.home-created / home.home-deleted
+  purpose: копия «дом → владелец» для проверки доступа
+- routingKey: home.device-state-changed
+  purpose: запись DEVICE_STATE_CHANGED
+- routingKey: rules.rule-created / rule-deleted / conflicts-resolved
+  purpose: записи RULE_CREATED, RULE_DELETED, CONFLICTS_RESOLVED
+- routingKey: automation.rule-fired / timer-started / timer-extended / timer-expired / command-failed
+  purpose: записи RULE_FIRED, TIMER_*, COMMAND_FAILED
+- routingKey: telemetry.reading-recorded.manual
+  purpose: запись MANUAL_READING (ручной ввод показаний)

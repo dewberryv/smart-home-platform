@@ -1,0 +1,703 @@
+openapi: 3.1.0
+info:
+  title: automation-service
+  version: 1.0.0
+  description: 'Исполнение правил: по каждому показанию (и раз в минуту из-за смены времени суток) находит
+    сработавшие правила, отправляет команды устройствам, ведёт активные действия и таймеры с обратным
+    действием. Внешние эндпоинты только на чтение, всё управление идёт через события.
+
+
+    **Публикует события:** automation.rule-fired, automation.timer-started, automation.timer-extended,
+    automation.timer-expired, automation.command-failed.
+
+
+    **Подписан на события:** telemetry.reading-recorded.*, rules.rule-created, rules.rule-deleted, home.home-created,
+    home.home-deleted.
+
+
+    **Вызывает:** home-service (команды), rules-service и telemetry-service (первичная загрузка копий).'
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+- url: http://localhost:8080
+  description: Через API Gateway (публичные эндпоинты)
+- url: http://automation-service:8004
+  description: Внутренняя docker-сеть (internal-эндпоинты)
+tags:
+- name: public
+  description: Эндпоинты для клиента, доступны только через API Gateway
+- name: internal
+  description: Эндпоинты для других сервисов, снаружи системы недоступны
+security:
+- bearerAuth: []
+paths:
+  /api/v1/homes/{homeId}/timers:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - public
+      operationId: listTimers
+      summary: Активные таймеры дома
+      description: 'Аналог вкладки «Таймеры» прототипа: устройство, действие и оставшееся время.'
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Страница таймеров
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimerPage'
+              example:
+                items:
+                - id: 2c7a1f0e-3b5d-4e8a-9c1f-6d4b2a8e7f13
+                  deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                  ruleId: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+                  action: turn_on
+                  durationMinutes: 30
+                  startedAt: '2026-11-15T14:32:07Z'
+                  endsAt: '2026-11-15T15:02:07Z'
+                  remainingSeconds: 1620
+                  status: ACTIVE
+                page: 1
+                size: 20
+                totalItems: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/homes/{homeId}/active-actions:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - public
+      operationId: listActiveActions
+      summary: Текущие действия по устройствам
+      description: Последнее действие автоматики по каждому устройству (active_actions в прототипе).
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Страница действий
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActiveActionPage'
+              example:
+                items:
+                - deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                  action: turn_on
+                  ruleId: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+                  status: APPLIED
+                  updatedAt: '2026-11-15T14:32:07Z'
+                page: 1
+                size: 20
+                totalItems: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT, выданный Keycloak. Проверяется на API Gateway.
+  parameters:
+    HomeId:
+      name: homeId
+      in: path
+      required: true
+      description: Идентификатор дома
+      schema:
+        type: string
+        format: uuid
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор устройства
+      schema:
+        type: string
+        format: uuid
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      description: Идентификатор правила
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      description: Номер страницы, начиная с 1
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Size:
+      name: size
+      in: query
+      description: Размер страницы
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ операции (UUID). Повтор запроса с тем же ключом и тем же телом возвращает
+        прежний результат и не выполняет операцию повторно. Тот же ключ с другим телом даёт 409.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/bad-request
+            title: Некорректный запрос
+            status: 400
+            detail: Отсутствует обязательный заголовок Idempotency-Key
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Unauthorized:
+      description: Нет или недействителен токен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/unauthorized
+            title: Не авторизован
+            status: 401
+            detail: Токен отсутствует или просрочен
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Forbidden:
+      description: Дом принадлежит другому пользователю
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/forbidden
+            title: Доступ запрещён
+            status: 403
+            detail: Дом не принадлежит текущему пользователю
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    NotFound:
+      description: Объект не найден
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/not-found
+            title: Не найдено
+            status: 404
+            detail: Объект с указанным идентификатором не существует
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Conflict:
+      description: Конфликт состояния или повторное использование Idempotency-Key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/conflict
+            title: Конфликт
+            status: 409
+            detail: Idempotency-Key уже использован с другим телом запроса
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Unprocessable:
+      description: Запрос корректен по форме, но не проходит проверку
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/validation-error
+            title: Ошибка валидации
+            status: 422
+            detail: Значение поля не допустимо
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+  schemas:
+    Problem:
+      type: object
+      description: Единая модель ошибки (RFC 9457) для всех сервисов
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Идентификатор вида ошибки
+        title:
+          type: string
+          description: Краткое описание
+        status:
+          type: integer
+          description: HTTP-код
+        detail:
+          type: string
+          description: Подробности для пользователя или разработчика
+        instance:
+          type: string
+          description: Путь запроса, на котором возникла ошибка
+        traceId:
+          type: string
+          description: Идентификатор для поиска в логах
+    EventEnvelope:
+      type: object
+      description: Общий конверт всех сообщений в RabbitMQ (exchange smarthome.events)
+      required:
+      - eventId
+      - eventType
+      - schemaVersion
+      - occurredAt
+      - correlationId
+      - payload
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Уникальный идентификатор. По нему подписчик отбрасывает дубликаты
+        eventType:
+          type: string
+          description: Тип события
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Версия схемы payload
+        occurredAt:
+          type: string
+          format: date-time
+          description: Когда событие произошло
+        correlationId:
+          type: string
+          format: uuid
+          description: Сквозной идентификатор цепочки событий одного сценария
+        payload:
+          type: object
+          description: Полезная нагрузка
+    Timer:
+      type: object
+      required:
+      - id
+      - deviceId
+      - ruleId
+      - action
+      - durationMinutes
+      - startedAt
+      - endsAt
+      - remainingSeconds
+      - status
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        ruleId:
+          type: string
+          format: uuid
+        action:
+          type: string
+          enum:
+          - turn_on
+          - turn_off
+          description: Действие, которое запустило таймер. По истечении выполняется обратное
+        durationMinutes:
+          type: integer
+          minimum: 1
+        startedAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        remainingSeconds:
+          type: integer
+          minimum: 0
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - EXPIRED_PENDING
+          description: 'EXPIRED_PENDING: время вышло, обратная команда ещё не подтверждена устройством'
+    ActiveAction:
+      type: object
+      required:
+      - deviceId
+      - action
+      - ruleId
+      - status
+      - updatedAt
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        action:
+          type: string
+          enum:
+          - turn_on
+          - turn_off
+          description: turn_on = включить, turn_off = выключить
+        ruleId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - PENDING
+          - APPLIED
+          - FAILED
+          description: 'PENDING: команда отправляется, APPLIED: устройство подтвердило, FAILED: компенсация
+            выполнена'
+        updatedAt:
+          type: string
+          format: date-time
+    TimerPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - totalItems
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Timer'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+    ActiveActionPage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - totalItems
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActiveAction'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+    RuleFiredEvent:
+      description: Правило сработало и устройство подтвердило команду. Если устройство уже в нужном состоянии,
+        команда не отправляется и событие не публикуется (в отличие от прототипа, который писал в лог
+        на каждом такте).
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: automation.rule-fired
+          payload:
+            type: object
+            required:
+            - homeId
+            - ruleId
+            - deviceId
+            - action
+            - commandId
+            properties:
+              homeId:
+                type: string
+                format: uuid
+              ruleId:
+                type: string
+                format: uuid
+              deviceId:
+                type: string
+                format: uuid
+              action:
+                type: string
+                enum:
+                - turn_on
+                - turn_off
+                description: turn_on = включить, turn_off = выключить
+              commandId:
+                type: string
+                format: uuid
+      example:
+        eventId: 191573eb-4a72-56f7-a434-7dbaddb66820
+        eventType: automation.rule-fired
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          ruleId: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+          deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+          action: turn_on
+          commandId: f47ac10b-58cc-4372-a567-0e02b2c3d479
+    TimerStartedEvent:
+      description: Таймер запущен.
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: automation.timer-started
+          payload:
+            type: object
+            required:
+            - timerId
+            - homeId
+            - ruleId
+            - deviceId
+            - action
+            - durationMinutes
+            - endsAt
+            properties:
+              timerId:
+                type: string
+                format: uuid
+              homeId:
+                type: string
+                format: uuid
+              ruleId:
+                type: string
+                format: uuid
+              deviceId:
+                type: string
+                format: uuid
+              action:
+                type: string
+                enum:
+                - turn_on
+                - turn_off
+                description: turn_on = включить, turn_off = выключить
+              durationMinutes:
+                type: integer
+              endsAt:
+                type: string
+                format: date-time
+      example:
+        eventId: 928a02eb-5510-5b83-9178-639918018a80
+        eventType: automation.timer-started
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          timerId: 2c7a1f0e-3b5d-4e8a-9c1f-6d4b2a8e7f13
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          ruleId: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+          deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+          action: turn_on
+          durationMinutes: 30
+          endsAt: '2026-11-15T15:02:07Z'
+    TimerExtendedEvent:
+      description: Условия правила всё ещё выполняются, таймер продлён (как «Обновлён таймер» в прототипе).
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: automation.timer-extended
+          payload:
+            type: object
+            required:
+            - timerId
+            - homeId
+            - ruleId
+            - deviceId
+            - action
+            - durationMinutes
+            - endsAt
+            properties:
+              timerId:
+                type: string
+                format: uuid
+              homeId:
+                type: string
+                format: uuid
+              ruleId:
+                type: string
+                format: uuid
+              deviceId:
+                type: string
+                format: uuid
+              action:
+                type: string
+                enum:
+                - turn_on
+                - turn_off
+                description: turn_on = включить, turn_off = выключить
+              durationMinutes:
+                type: integer
+              endsAt:
+                type: string
+                format: date-time
+      example:
+        eventId: 29dc0015-6763-5ae7-a96b-0ff1ae61db71
+        eventType: automation.timer-extended
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          timerId: 2c7a1f0e-3b5d-4e8a-9c1f-6d4b2a8e7f13
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          ruleId: 9a4d1e2c-6b7f-4a08-b3c5-0e1f2d3c4b5a
+          deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+          action: turn_on
+          durationMinutes: 30
+          endsAt: '2026-11-15T15:02:07Z'
+    TimerExpiredEvent:
+      description: Таймер истёк и обратная команда подтверждена устройством.
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: automation.timer-expired
+          payload:
+            type: object
+            required:
+            - timerId
+            - homeId
+            - deviceId
+            - reverseAction
+            properties:
+              timerId:
+                type: string
+                format: uuid
+              homeId:
+                type: string
+                format: uuid
+              deviceId:
+                type: string
+                format: uuid
+              reverseAction:
+                type: string
+                enum:
+                - turn_on
+                - turn_off
+                description: turn_on = включить, turn_off = выключить
+      example:
+        eventId: 598f150f-0471-501c-a342-3a519a0fc7fd
+        eventType: automation.timer-expired
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          timerId: 2c7a1f0e-3b5d-4e8a-9c1f-6d4b2a8e7f13
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+          reverseAction: turn_off
+    CommandFailedEvent:
+      description: 'Команда не выполнена после повторов. Выполнена компенсация: таймер отменён, действие
+        помечено FAILED.'
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: automation.command-failed
+          payload:
+            type: object
+            required:
+            - homeId
+            - deviceId
+            - action
+            - commandId
+            - reason
+            - attempts
+            properties:
+              homeId:
+                type: string
+                format: uuid
+              deviceId:
+                type: string
+                format: uuid
+              action:
+                type: string
+                enum:
+                - turn_on
+                - turn_off
+                description: turn_on = включить, turn_off = выключить
+              commandId:
+                type: string
+                format: uuid
+              reason:
+                type: string
+                enum:
+                - TIMEOUT
+                - SERVICE_UNAVAILABLE
+                - DEVICE_NOT_FOUND
+              attempts:
+                type: integer
+              cancelledTimerId:
+                type: string
+                format: uuid
+      example:
+        eventId: f9ebcde6-3a4f-5c35-a9f6-3d242701958c
+        eventType: automation.command-failed
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+          action: turn_on
+          commandId: f47ac10b-58cc-4372-a567-0e02b2c3d479
+          reason: TIMEOUT
+          attempts: 4
+          cancelledTimerId: 2c7a1f0e-3b5d-4e8a-9c1f-6d4b2a8e7f13
+x-events:
+- routingKey: automation.rule-fired
+  schema: '#/components/schemas/RuleFiredEvent'
+  subscribers:
+  - journal-service
+- routingKey: automation.timer-started
+  schema: '#/components/schemas/TimerStartedEvent'
+  subscribers:
+  - journal-service
+- routingKey: automation.timer-extended
+  schema: '#/components/schemas/TimerExtendedEvent'
+  subscribers:
+  - journal-service
+- routingKey: automation.timer-expired
+  schema: '#/components/schemas/TimerExpiredEvent'
+  subscribers:
+  - journal-service
+- routingKey: automation.command-failed
+  schema: '#/components/schemas/CommandFailedEvent'
+  subscribers:
+  - journal-service

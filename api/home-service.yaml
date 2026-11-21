@@ -1,0 +1,850 @@
+openapi: 3.1.0
+info:
+  title: home-service
+  version: 1.0.0
+  description: 'Дома и устройства. Хранит текущее состояние устройств и выполняет команды «включить /
+    выключить».
+
+
+    **Публикует события:** home.home-created, home.home-deleted, home.device-removed, home.device-state-changed.
+
+
+    **Подписан на события:** нет.'
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+- url: http://localhost:8080
+  description: Через API Gateway (публичные эндпоинты)
+- url: http://home-service:8001
+  description: Внутренняя docker-сеть (internal-эндпоинты)
+tags:
+- name: public
+  description: Эндпоинты для клиента, доступны только через API Gateway
+- name: internal
+  description: Эндпоинты для других сервисов, снаружи системы недоступны
+security:
+- bearerAuth: []
+paths:
+  /api/v1/homes:
+    post:
+      tags:
+      - public
+      operationId: createHome
+      summary: Создать дом
+      description: Создаёт дом текущего пользователя и публикует home.home-created.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HomeCreate'
+            example:
+              name: Квартира
+              timezone: Europe/Berlin
+      responses:
+        '201':
+          description: Дом создан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Home'
+              example:
+                id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                name: Квартира
+                ownerId: 0d5f3c1e-6a2b-4f7d-8e9a-1b2c3d4e5f60
+                timezone: Europe/Berlin
+                createdAt: '2026-11-15T14:32:07Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+    get:
+      tags:
+      - public
+      operationId: listHomes
+      summary: Список домов пользователя
+      description: Возвращает только дома текущего пользователя.
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: Страница домов
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HomePage'
+              example:
+                items:
+                - id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  name: Квартира
+                  ownerId: 0d5f3c1e-6a2b-4f7d-8e9a-1b2c3d4e5f60
+                  timezone: Europe/Berlin
+                  createdAt: '2026-11-15T14:32:07Z'
+                page: 1
+                size: 20
+                totalItems: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/v1/homes/{homeId}:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - public
+      operationId: getHome
+      summary: Получить дом
+      description: Данные одного дома.
+      responses:
+        '200':
+          description: Дом
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Home'
+              example:
+                id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                name: Квартира
+                ownerId: 0d5f3c1e-6a2b-4f7d-8e9a-1b2c3d4e5f60
+                timezone: Europe/Berlin
+                createdAt: '2026-11-15T14:32:07Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - public
+      operationId: deleteHome
+      summary: Удалить дом
+      description: Удаляет дом с устройствами и публикует home.home-deleted. Подписчики удаляют свои данные
+        по дому.
+      responses:
+        '204':
+          description: Дом удалён
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/v1/homes/{homeId}/devices:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    get:
+      tags:
+      - public
+      operationId: listDevices
+      summary: Список устройств дома
+      description: Устройства дома с текущим состоянием.
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/Size'
+      - name: type
+        in: query
+        required: false
+        description: Фильтр по типу устройства
+        schema:
+          $ref: '#/components/schemas/DeviceType'
+      responses:
+        '200':
+          description: Страница устройств
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DevicePage'
+              example:
+                items:
+                - id: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                  homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  type: air_conditioner
+                  name: Кондиционер в гостиной
+                  state: 'off'
+                  stateChangedAt: '2026-11-15T14:32:07Z'
+                page: 1
+                size: 20
+                totalItems: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - public
+      operationId: addDevice
+      summary: Добавить устройство
+      description: Новое устройство создаётся в состоянии off.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceCreate'
+            example:
+              type: air_conditioner
+              name: Кондиционер в гостиной
+      responses:
+        '201':
+          description: Устройство добавлено
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+              example:
+                id: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                type: air_conditioner
+                name: Кондиционер в гостиной
+                state: 'off'
+                stateChangedAt: '2026-11-15T14:32:07Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+  /api/v1/homes/{homeId}/devices/{deviceId}:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    - $ref: '#/components/parameters/DeviceId'
+    get:
+      tags:
+      - public
+      operationId: getDevice
+      summary: Получить устройство
+      description: Данные и состояние устройства.
+      responses:
+        '200':
+          description: Устройство
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+              example:
+                id: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                type: air_conditioner
+                name: Кондиционер в гостиной
+                state: 'off'
+                stateChangedAt: '2026-11-15T14:32:07Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - public
+      operationId: removeDevice
+      summary: Удалить устройство
+      description: Удаляет устройство и публикует home.device-removed, по которому rules-service удалит
+        его правила.
+      responses:
+        '204':
+          description: Устройство удалено
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /internal/v1/homes/{homeId}/devices/{deviceId}:
+    parameters:
+    - $ref: '#/components/parameters/HomeId'
+    - $ref: '#/components/parameters/DeviceId'
+    get:
+      tags:
+      - internal
+      operationId: getDeviceInternal
+      summary: Проверить и получить устройство (для rules-service)
+      description: Вызывается rules-service при создании правила, чтобы убедиться, что устройство существует
+        в доме.
+      responses:
+        '200':
+          description: Устройство
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Device'
+              example:
+                id: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                type: air_conditioner
+                name: Кондиционер в гостиной
+                state: 'off'
+                stateChangedAt: '2026-11-15T14:32:07Z'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      security: []
+  /internal/v1/devices/{deviceId}/commands:
+    parameters:
+    - $ref: '#/components/parameters/DeviceId'
+    post:
+      tags:
+      - internal
+      operationId: executeCommand
+      summary: Выполнить команду над устройством (для automation-service)
+      description: 'Идемпотентна: результат сохраняется по Idempotency-Key (commandId). Повтор возвращает
+        сохранённый результат, не меняет состояние и не публикует событие повторно. При реальной смене
+        состояния публикуется home.device-state-changed.'
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommandRequest'
+            example:
+              action: turn_on
+      responses:
+        '200':
+          description: Команда выполнена (или повтор уже выполненной)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandResult'
+              example:
+                deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+                state: 'on'
+                changed: true
+                changedAt: '2026-11-15T14:32:07Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      security: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT, выданный Keycloak. Проверяется на API Gateway.
+  parameters:
+    HomeId:
+      name: homeId
+      in: path
+      required: true
+      description: Идентификатор дома
+      schema:
+        type: string
+        format: uuid
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор устройства
+      schema:
+        type: string
+        format: uuid
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      description: Идентификатор правила
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      description: Номер страницы, начиная с 1
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    Size:
+      name: size
+      in: query
+      description: Размер страницы
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Уникальный ключ операции (UUID). Повтор запроса с тем же ключом и тем же телом возвращает
+        прежний результат и не выполняет операцию повторно. Тот же ключ с другим телом даёт 409.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/bad-request
+            title: Некорректный запрос
+            status: 400
+            detail: Отсутствует обязательный заголовок Idempotency-Key
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Unauthorized:
+      description: Нет или недействителен токен
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/unauthorized
+            title: Не авторизован
+            status: 401
+            detail: Токен отсутствует или просрочен
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Forbidden:
+      description: Дом принадлежит другому пользователю
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/forbidden
+            title: Доступ запрещён
+            status: 403
+            detail: Дом не принадлежит текущему пользователю
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    NotFound:
+      description: Объект не найден
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/not-found
+            title: Не найдено
+            status: 404
+            detail: Объект с указанным идентификатором не существует
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Conflict:
+      description: Конфликт состояния или повторное использование Idempotency-Key
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/conflict
+            title: Конфликт
+            status: 409
+            detail: Idempotency-Key уже использован с другим телом запроса
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+    Unprocessable:
+      description: Запрос корректен по форме, но не проходит проверку
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: https://smarthome.example/problems/validation-error
+            title: Ошибка валидации
+            status: 422
+            detail: Значение поля не допустимо
+            traceId: 4bf92f3577b34da6a3ce929d0e0e4736
+  schemas:
+    Problem:
+      type: object
+      description: Единая модель ошибки (RFC 9457) для всех сервисов
+      required:
+      - type
+      - title
+      - status
+      properties:
+        type:
+          type: string
+          format: uri
+          description: Идентификатор вида ошибки
+        title:
+          type: string
+          description: Краткое описание
+        status:
+          type: integer
+          description: HTTP-код
+        detail:
+          type: string
+          description: Подробности для пользователя или разработчика
+        instance:
+          type: string
+          description: Путь запроса, на котором возникла ошибка
+        traceId:
+          type: string
+          description: Идентификатор для поиска в логах
+    EventEnvelope:
+      type: object
+      description: Общий конверт всех сообщений в RabbitMQ (exchange smarthome.events)
+      required:
+      - eventId
+      - eventType
+      - schemaVersion
+      - occurredAt
+      - correlationId
+      - payload
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          description: Уникальный идентификатор. По нему подписчик отбрасывает дубликаты
+        eventType:
+          type: string
+          description: Тип события
+        schemaVersion:
+          type: integer
+          minimum: 1
+          description: Версия схемы payload
+        occurredAt:
+          type: string
+          format: date-time
+          description: Когда событие произошло
+        correlationId:
+          type: string
+          format: uuid
+          description: Сквозной идентификатор цепочки событий одного сценария
+        payload:
+          type: object
+          description: Полезная нагрузка
+    DeviceType:
+      type: string
+      enum:
+      - air_conditioner
+      - heater
+      - lighting
+      - fan
+      - alarm
+      description: air_conditioner = кондиционер, heater = обогреватель, lighting = освещение, fan = вентилятор,
+        alarm = сигнализация
+    DeviceState:
+      type: string
+      enum:
+      - 'on'
+      - 'off'
+      description: Состояние устройства
+    Home:
+      type: object
+      required:
+      - id
+      - name
+      - ownerId
+      - timezone
+      - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          maxLength: 100
+        ownerId:
+          type: string
+          format: uuid
+          description: Идентификатор владельца (sub из JWT)
+        timezone:
+          type: string
+          description: Часовой пояс IANA, по нему определяется время суток
+        createdAt:
+          type: string
+          format: date-time
+    HomeCreate:
+      type: object
+      required:
+      - name
+      - timezone
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        timezone:
+          type: string
+    Device:
+      type: object
+      required:
+      - id
+      - homeId
+      - type
+      - name
+      - state
+      - stateChangedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        homeId:
+          type: string
+          format: uuid
+        type:
+          $ref: '#/components/schemas/DeviceType'
+        name:
+          type: string
+          maxLength: 100
+        state:
+          $ref: '#/components/schemas/DeviceState'
+        stateChangedAt:
+          type: string
+          format: date-time
+    DeviceCreate:
+      type: object
+      required:
+      - type
+      - name
+      properties:
+        type:
+          $ref: '#/components/schemas/DeviceType'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+    CommandRequest:
+      type: object
+      required:
+      - action
+      properties:
+        action:
+          type: string
+          enum:
+          - turn_on
+          - turn_off
+          description: turn_on = включить, turn_off = выключить
+    CommandResult:
+      type: object
+      required:
+      - deviceId
+      - state
+      - changed
+      - changedAt
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        state:
+          $ref: '#/components/schemas/DeviceState'
+        changed:
+          type: boolean
+          description: false, если устройство уже было в нужном состоянии
+        changedAt:
+          type: string
+          format: date-time
+    HomePage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - totalItems
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Home'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+    DevicePage:
+      type: object
+      required:
+      - items
+      - page
+      - size
+      - totalItems
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Device'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+    HomeCreatedEvent:
+      description: Дом создан. Подписчики заводят копию «дом → владелец, часовой пояс» для проверки доступа.
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: home.home-created
+          payload:
+            type: object
+            required:
+            - homeId
+            - ownerId
+            - timezone
+            properties:
+              homeId:
+                type: string
+                format: uuid
+              ownerId:
+                type: string
+                format: uuid
+              timezone:
+                type: string
+      example:
+        eventId: b8f2f8a6-9e88-57a5-9c1c-97774501d07b
+        eventType: home.home-created
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          ownerId: 0d5f3c1e-6a2b-4f7d-8e9a-1b2c3d4e5f60
+          timezone: Europe/Berlin
+    HomeDeletedEvent:
+      description: Дом удалён. Подписчики удаляют свои данные по дому.
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: home.home-deleted
+          payload:
+            type: object
+            required:
+            - homeId
+            properties:
+              homeId:
+                type: string
+                format: uuid
+      example:
+        eventId: b766c22e-8000-5c41-a2f2-ed037a9f9c37
+        eventType: home.home-deleted
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+    DeviceRemovedEvent:
+      description: Устройство удалено. rules-service удаляет правила этого устройства.
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: home.device-removed
+          payload:
+            type: object
+            required:
+            - homeId
+            - deviceId
+            properties:
+              homeId:
+                type: string
+                format: uuid
+              deviceId:
+                type: string
+                format: uuid
+      example:
+        eventId: 15bd0c27-19a7-5c92-b423-4f573a2fa171
+        eventType: home.device-removed
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+    DeviceStateChangedEvent:
+      description: Состояние устройства изменилось в результате команды.
+      allOf:
+      - $ref: '#/components/schemas/EventEnvelope'
+      - type: object
+        properties:
+          eventType:
+            const: home.device-state-changed
+          payload:
+            type: object
+            required:
+            - homeId
+            - deviceId
+            - state
+            properties:
+              homeId:
+                type: string
+                format: uuid
+              deviceId:
+                type: string
+                format: uuid
+              deviceType:
+                $ref: '#/components/schemas/DeviceType'
+              deviceName:
+                type: string
+              previousState:
+                $ref: '#/components/schemas/DeviceState'
+              state:
+                $ref: '#/components/schemas/DeviceState'
+              commandId:
+                type: string
+                format: uuid
+      example:
+        eventId: 304a9133-0636-5db0-a0a2-90980c8a073d
+        eventType: home.device-state-changed
+        schemaVersion: 1
+        occurredAt: '2026-11-15T14:32:07Z'
+        correlationId: a3bb189e-8bf9-3888-9912-ace4e6543002
+        payload:
+          homeId: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+          deviceId: 1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
+          deviceType: air_conditioner
+          deviceName: Кондиционер в гостиной
+          previousState: 'off'
+          state: 'on'
+          commandId: f47ac10b-58cc-4372-a567-0e02b2c3d479
+x-events:
+- routingKey: home.home-created
+  schema: '#/components/schemas/HomeCreatedEvent'
+  subscribers:
+  - rules-service
+  - automation-service
+  - telemetry-service
+  - journal-service
+- routingKey: home.home-deleted
+  schema: '#/components/schemas/HomeDeletedEvent'
+  subscribers:
+  - rules-service
+  - automation-service
+  - telemetry-service
+  - journal-service
+- routingKey: home.device-removed
+  schema: '#/components/schemas/DeviceRemovedEvent'
+  subscribers:
+  - rules-service
+- routingKey: home.device-state-changed
+  schema: '#/components/schemas/DeviceStateChangedEvent'
+  subscribers:
+  - journal-service

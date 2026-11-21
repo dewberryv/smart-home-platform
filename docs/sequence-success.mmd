@@ -1,0 +1,34 @@
+sequenceDiagram
+    autonumber
+    participant SRC as Источник показаний
+    participant GW as API Gateway (Kong)
+    participant TEL as telemetry-service
+    participant MQ as RabbitMQ
+    participant AUT as automation-service
+    participant HOME as home-service
+    participant JUR as journal-service
+
+    SRC->>GW: POST /api/v1/homes/{homeId}/readings<br/>Idempotency-Key, Bearer JWT
+    GW->>TEL: проверка токена, маршрутизация
+    TEL->>TEL: сохранить показание (PostgreSQL),<br/>обновить снимок (Redis)
+    TEL-->>GW: 201 Reading
+    GW-->>SRC: 201 Reading
+    TEL-)MQ: telemetry.reading-recorded.simulation
+    MQ-)AUT: доставка события (at-least-once)
+    AUT->>AUT: проверить eventId, обновить снимок показаний,<br/>вычислить время суток, найти сработавшие правила
+    AUT->>AUT: одна транзакция: ActiveAction = PENDING,<br/>Timer(endsAt = now + N мин)
+    AUT->>HOME: POST /internal/v1/devices/{deviceId}/commands<br/>Idempotency-Key = commandId
+    HOME->>HOME: применить команду, запомнить commandId
+    HOME-->>AUT: 200 CommandResult (state = on)
+    HOME-)MQ: home.device-state-changed
+    AUT->>AUT: ActiveAction = APPLIED
+    AUT-)MQ: automation.rule-fired, automation.timer-started
+    MQ-)JUR: события доставлены
+    JUR->>JUR: записи журнала (MongoDB)
+
+    Note over AUT,HOME: Позже: истёк таймер
+    AUT->>AUT: планировщик (раз в 5 с) находит просроченный таймер
+    AUT->>HOME: POST /internal/v1/devices/{deviceId}/commands<br/>обратное действие (turn_off)
+    HOME-->>AUT: 200 CommandResult (state = off)
+    AUT-)MQ: automation.timer-expired
+    MQ-)JUR: запись «Таймер истёк»

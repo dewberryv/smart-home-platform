@@ -1,0 +1,37 @@
+sequenceDiagram
+    autonumber
+    participant MQ as RabbitMQ
+    participant AUT as automation-service
+    participant HOME as home-service
+    participant JUR as journal-service
+
+    MQ-)AUT: telemetry.reading-recorded.simulation
+    AUT->>AUT: правило сработало: ActiveAction = PENDING,<br/>Timer создан (одна транзакция)
+    AUT->>HOME: POST /internal/v1/devices/{deviceId}/commands<br/>Idempotency-Key = commandId
+
+    alt home-service не отвечает (таймаут 3 с)
+        loop до 3 повторов с паузой 0,5 / 1 / 2 с
+            AUT->>HOME: повтор с тем же commandId
+            HOME--xAUT: нет ответа
+        end
+        Note over AUT: Компенсация (одна транзакция)
+        AUT->>AUT: Timer отменён, ActiveAction = FAILED
+        AUT-)MQ: automation.command-failed (reason = TIMEOUT)
+        MQ-)JUR: запись «Команда не выполнена»
+        Note over AUT: Следующее показание (через ~3 с)<br/>снова запустит правило
+    else команда применена, но ответ потерян
+        AUT->>HOME: повтор с тем же commandId
+        HOME-->>AUT: 200 сохранённый результат,<br/>состояние повторно не меняется
+        AUT->>AUT: ActiveAction = APPLIED, Timer остаётся
+    else устройство удалено (404)
+        HOME-->>AUT: 404 Problem
+        Note over AUT: Повторы бессмысленны, сразу компенсация
+        AUT->>AUT: Timer отменён, ActiveAction = FAILED
+        AUT-)MQ: automation.command-failed (reason = DEVICE_NOT_FOUND)
+        MQ-)JUR: запись «Команда не выполнена»
+    else automation-service упал после создания PENDING
+        Note over AUT: После перезапуска задача восстановления<br/>находит PENDING старше 10 с
+        AUT->>HOME: повтор с тем же commandId
+        HOME-->>AUT: 200 CommandResult
+        AUT->>AUT: ActiveAction = APPLIED
+    end

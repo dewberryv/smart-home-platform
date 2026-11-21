@@ -1,0 +1,91 @@
+digraph architecture {
+  rankdir=TB; newrank=true; splines=true;
+  nodesep=0.9; ranksep=1.5; pad=0.35;
+  fontname="Arial";
+  node [fontname="Arial", fontsize=13, shape=box, style="rounded,filled", fillcolor="#E8EEFF", color="#4A5FC1", margin="0.2,0.12"];
+  edge [fontname="Arial", fontsize=11, color="#333333", arrowsize=0.8];
+
+  // ---------- клиенты и вход ----------
+  WEB [label="Веб-клиент (SPA)\nnginx: статические файлы", fillcolor="#FFF4D6", color="#B58900"];
+  SRC [label="Источник показаний\n(симулятор / ручной ввод)", fillcolor="#FFF4D6", color="#B58900"];
+  GW  [label="API Gateway — Kong (DB-less)\nпроверка JWT, rate limiting", fillcolor="#E0F2F1", color="#00796B", fontsize=14];
+  KC  [label="Keycloak\nOAuth 2.0 / OIDC", fillcolor="#F3E5F5", color="#7B1FA2"];
+
+  // ---------- сервисы: синий блок = сервис, зелёный блок = его хранилище ----------
+  node [shape=plain, style="", margin=0];
+  TEL [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="9">
+    <tr><td height="66" bgcolor="#E8EEFF" color="#4A5FC1"><b>telemetry-service</b></td></tr>
+    <tr><td bgcolor="#E8F5E9" color="#2E7D32">PostgreSQL telemetry_db<br/>Redis (последний снимок)</td></tr></table>>];
+  AUT [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="9">
+    <tr><td height="66" bgcolor="#E8EEFF" color="#4A5FC1"><b>automation-service</b></td></tr>
+    <tr><td bgcolor="#E8F5E9" color="#2E7D32">PostgreSQL automation_db</td></tr></table>>];
+  HOME [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="9">
+    <tr><td height="66" bgcolor="#E8EEFF" color="#4A5FC1"><b>home-service</b></td></tr>
+    <tr><td bgcolor="#E8F5E9" color="#2E7D32">PostgreSQL home_db</td></tr></table>>];
+  RUL [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="9">
+    <tr><td height="66" bgcolor="#E8EEFF" color="#4A5FC1"><b>rules-service</b></td></tr>
+    <tr><td bgcolor="#E8F5E9" color="#2E7D32">PostgreSQL rules_db</td></tr></table>>];
+  JUR [label=<<table border="0" cellborder="1" cellspacing="0" cellpadding="9">
+    <tr><td height="66" bgcolor="#E8EEFF" color="#4A5FC1"><b>journal-service</b></td></tr>
+    <tr><td bgcolor="#E8F5E9" color="#2E7D32">MongoDB journal_db</td></tr></table>>];
+
+  // ---------- брокер ----------
+  MQ [shape=box, style="filled", width=22, height=0.8, fillcolor="#FFE0B2", color="#E65100", fontsize=15,
+      label="RabbitMQ — topic exchange smarthome.events (у каждого подписчика своя очередь и DLQ)"];
+
+  // ---------- легенда ----------
+  LEG [shape=plain, label=<<table border="1" color="#999999" cellborder="0" cellspacing="0" cellpadding="5">
+    <tr><td align="left"><b>Обозначения</b></td></tr>
+    <tr><td align="left"><font color="#333333">━━▶  запрос клиента через Gateway (REST)</font></td></tr>
+    <tr><td align="left"><font color="#C62828">━━▶  синхронный вызов между сервисами (REST, internal)</font></td></tr>
+    <tr><td align="left"><font color="#E65100">╌╌▶  сообщения через RabbitMQ:  ▲ сервис публикует,  ▼ сервис получает</font></td></tr>
+    <tr><td align="left"><font color="#2E7D32">▇</font>  зелёный блок: собственное хранилище сервиса</td></tr></table>>];
+
+  // ---------- уровни ----------
+  { rank=same; WEB; SRC; }
+  { rank=same; GW; KC; }
+  { rank=same; TEL; AUT; HOME; RUL; JUR; }
+  { rank=same; MQ; }
+  { rank=same; LEG; }
+
+  // порядок сервисов слева направо: automation в центре, рядом с теми, кого вызывает
+  TEL -> AUT -> HOME -> RUL -> JUR [style=invis, weight=20];
+  WEB -> SRC [style=invis];
+
+  // ---------- клиент -> Gateway ----------
+  WEB -> GW  [label="HTTPS /api/v1/*"];
+  SRC -> GW  [label="POST /api/v1/homes/\n{homeId}/readings"];
+  WEB -> KC  [label="вход (OIDC)", style=dashed, constraint=false];
+  GW  -> KC  [label="проверка JWT (JWKS)", style=dashed, dir=both, arrowtail=none];
+
+  // ---------- Gateway -> сервисы ----------
+  GW -> TEL [label="/readings,\n/readings/latest"];
+  GW -> AUT [label="/timers,\n/active-actions"];
+  GW -> HOME [label="/homes, /devices"];
+  GW -> RUL [label="/rules, /rules/conflicts"];
+  GW -> JUR [label="/journal, /journal/export"];
+
+  // ---------- синхронные вызовы между сервисами ----------
+  AUT -> TEL [color="#C62828", fontcolor="#C62828", constraint=false,
+               label="GET /internal/v1/homes/\n{homeId}/readings/latest"];
+  AUT -> HOME [color="#C62828", fontcolor="#C62828", constraint=false,
+               label="POST /internal/v1/devices/\n{deviceId}/commands"];
+  RUL -> HOME [color="#C62828", fontcolor="#C62828", constraint=false,
+               label="GET /internal/v1/homes/{homeId}/\ndevices/{deviceId}"];
+  AUT -> RUL [tailport="n", headport="n", color="#C62828", fontcolor="#C62828", constraint=false,
+               label="GET /internal/v1/homes/{homeId}/rules"];
+
+  // ---------- сервисы <-> брокер (▲ публикует, ▼ получает) ----------
+  TEL  -> MQ [style=dashed, color="#E65100", fontcolor="#E65100", dir=both, arrowtail=normal, arrowhead=none, labeljust=l,
+              label="▲ telemetry.reading-recorded.{source}\n▼ home.home-created / home-deleted"];
+  AUT  -> MQ [style=dashed, color="#E65100", fontcolor="#E65100", dir=both, arrowtail=normal, arrowhead=normal,
+              label="▲ automation.rule-fired, timer-started,\n    timer-extended, timer-expired, command-failed\n▼ telemetry.reading-recorded.*,\n    rules.rule-created / rule-deleted,\n    home.home-created / home-deleted"];
+  HOME -> MQ [style=dashed, color="#E65100", fontcolor="#E65100",
+              label="▲ home.home-created / home-deleted,\n    home.device-removed,\n    home.device-state-changed"];
+  RUL  -> MQ [style=dashed, color="#E65100", fontcolor="#E65100", dir=both, arrowtail=normal, arrowhead=normal,
+              label="▲ rules.rule-created / rule-deleted,\n    rules.conflicts-resolved\n▼ home.device-removed,\n    home.home-created / home-deleted"];
+  JUR  -> MQ [style=dashed, color="#E65100", fontcolor="#E65100", dir=back, arrowtail=normal, arrowhead=none,
+              label="▼ home.*, rules.*, automation.*,\n    telemetry.reading-recorded.manual"];
+
+  MQ -> LEG [style=invis];
+}
