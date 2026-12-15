@@ -1,4 +1,4 @@
 Flask>=3.0
 requests>=2.31
-PyJWT>=2.7
+PyJWT>=2.15.1
 tzdata   # база часовых поясов: в Windows её нет в системе, а сервисы используют Europe/Berlin и т.п.
