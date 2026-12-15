@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.coverage
+coverage.xml
+htmlcov/
+
+# Данные локального запуска (run_local.py --data) и базы SQLite
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Редакторы и ОС
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

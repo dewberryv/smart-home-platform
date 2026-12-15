@@ -1,0 +1,13 @@
+# В образ сервиса попадают только services/common и папка сервиса (см. services/Dockerfile).
+# Всё остальное не нужно в контексте сборки: меньше контекст, быстрее сборка, чище кэш.
+.git
+.github
+docs
+tests
+postman
+scripts
+data
+**/__pycache__
+**/*.pyc
+*.png
+*.md

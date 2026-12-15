@@ -1,0 +1,97 @@
+# Локальный запуск всей системы: docker compose up -d --build
+# Наружу опубликован только Gateway (порт 8080). Остальное находится во внутренней сети.
+x-service: &service
+  restart: unless-stopped
+  networks: [internal]
+
+services:
+  broker:
+    <<: *service
+    build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE_DIR: mocks/broker, SERVICE_NAME: mock-broker}}
+    environment: {PORT: "8090"}
+
+  home-service:
+    <<: *service
+    build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE_DIR: services/home-service, SERVICE_NAME: home-service}}
+    environment:
+      PORT: "8001"
+      DB_PATH: /data/home.db
+      BROKER_URL: http://broker:8090
+      ENABLE_FAULTS: "1"   # тестовый эндпоинт имитации отказов (для демонстрации сценария со сбоем)
+    volumes: [home_data:/data]
+    depends_on: [broker]
+
+  rules-service:
+    <<: *service
+    build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE_DIR: services/rules-service, SERVICE_NAME: rules-service}}
+    environment:
+      PORT: "8002"
+      DB_PATH: /data/rules.db
+      BROKER_URL: http://broker:8090
+      HOME_URL: http://home-service:8001
+      SELF_URL: http://rules-service:8002
+    volumes: [rules_data:/data]
+    depends_on: [broker, home-service]
+
+  telemetry-service:
+    <<: *service
+    build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE_DIR: services/telemetry-service, SERVICE_NAME: telemetry-service}}
+    environment:
+      PORT: "8003"
+      DB_PATH: /data/telemetry.db
+      BROKER_URL: http://broker:8090
+      SELF_URL: http://telemetry-service:8003
+    volumes: [telemetry_data:/data]
+    depends_on: [broker]
+
+  automation-service:
+    <<: *service
+    build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE_DIR: services/automation-service, SERVICE_NAME: automation-service}}
+    environment:
+      PORT: "8004"
+      DB_PATH: /data/automation.db
+      BROKER_URL: http://broker:8090
+      HOME_URL: http://home-service:8001
+      RULES_URL: http://rules-service:8002
+      TELEMETRY_URL: http://telemetry-service:8003
+      SELF_URL: http://automation-service:8004
+    volumes: [automation_data:/data]
+    depends_on: [broker, home-service, rules-service, telemetry-service]
+
+  journal-service:
+    <<: *service
+    build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE_DIR: services/journal-service, SERVICE_NAME: journal-service}}
+    environment:
+      PORT: "8005"
+      DB_PATH: /data/journal.db
+      BROKER_URL: http://broker:8090
+      SELF_URL: http://journal-service:8005
+    volumes: [journal_data:/data]
+    depends_on: [broker]
+
+  gateway:
+    restart: unless-stopped
+    build: {context: ., dockerfile: services/Dockerfile, args: {SERVICE_DIR: services/gateway, SERVICE_NAME: gateway}}
+    environment:
+      PORT: "8080"
+      JWT_SECRET: dev-secret-change-me
+      HOME_URL: http://home-service:8001
+      RULES_URL: http://rules-service:8002
+      TELEMETRY_URL: http://telemetry-service:8003
+      AUTOMATION_URL: http://automation-service:8004
+      JOURNAL_URL: http://journal-service:8005
+    ports: ["8080:8080"]
+    networks: [internal, frontend]
+    depends_on: [home-service, rules-service, telemetry-service, automation-service, journal-service]
+
+networks:
+  frontend:
+  internal:
+    internal: true   # изолированная сеть: из неё нет выхода наружу
+
+volumes:
+  home_data:
+  rules_data:
+  telemetry_data:
+  automation_data:
+  journal_data:

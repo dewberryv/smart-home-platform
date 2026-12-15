@@ -1,0 +1,32 @@
+flowchart TD
+    TRG(["Событие:<br/>push в main · pull request<br/>тег v* · ручной запуск"])
+
+    subgraph CI["CI: непрерывная интеграция"]
+        LINT["lint<br/>синтаксис Python, docker-compose,<br/>OpenAPI (Redocly)"]
+        AUD["audit<br/>pip-audit (информативный)"]
+        TEST["test<br/>unit + интеграционные тесты,<br/>покрытие кода"]
+    end
+
+    subgraph PKG["Упаковка (matrix × 7 образов)"]
+        IMG["images<br/>сборка Docker-образа<br/>+ проверка /health"]
+    end
+
+    subgraph CD["CD: только main и теги v*"]
+        PUB["publish (matrix × 7)<br/>образы → GHCR<br/>теги: latest, sha-…, vX.Y.Z"]
+        DEP["deploy-staging<br/>docker compose pull + up<br/>+ дымовой тест"]
+    end
+
+    TRG --> LINT
+    TRG --> AUD
+    TRG --> TEST
+    LINT --> IMG
+    TEST --> IMG
+    IMG --> PUB
+    PUB --> DEP
+
+    classDef info fill:#fff4d6,stroke:#b58900,color:#333
+    classDef gate fill:#e8eeff,stroke:#4a5fc1,color:#222
+    classDef cd fill:#e8f5e9,stroke:#2e7d32,color:#222
+    class AUD info
+    class LINT,TEST,IMG gate
+    class PUB,DEP cd

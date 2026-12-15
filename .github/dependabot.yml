@@ -1,0 +1,15 @@
+# Dependabot сам предлагает обновления версий: так мы вовремя получаем исправления уязвимостей.
+version: 2
+updates:
+  - package-ecosystem: github-actions   # версии actions в .github/workflows
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: pip              # services/requirements.txt
+    directory: /services
+    schedule: {interval: weekly}
+  - package-ecosystem: pip              # requirements-dev.txt
+    directory: /
+    schedule: {interval: weekly}
+  - package-ecosystem: docker           # базовый образ python в services/Dockerfile
+    directory: /services
+    schedule: {interval: weekly}

@@ -1,0 +1,284 @@
+name: CI/CD
+
+# Когда запускается пайплайн:
+#   * push в main            -> проверки, тесты, сборка образов, публикация в GHCR, деплой в staging
+#   * pull request в main    -> проверки, тесты, сборка образов (публикации и деплоя нет)
+#   * тег v*                 -> то же, что main, плюс образы с версионными тегами (v1.2.3)
+#   * вручную (Run workflow) -> по желанию с демонстрационным падением теста
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      fail_demo:
+        description: "Демонстрация: намеренно уронить тест (проверить реакцию пайплайна на сбой)"
+        type: boolean
+        default: false
+
+# Новый запуск для того же PR отменяет старый (экономим минуты). Запуски main не отменяем: публикация должна дойти до конца.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Права по умолчанию минимальные: только чтение кода. Повышаются точечно в тех заданиях, где это нужно.
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"   # та же версия, что в базовом образе python:3.12-slim
+
+jobs:
+  # ------------------------------------------------------------------------------------------ ПРОВЕРКИ
+  lint:
+    name: Проверки (синтаксис, OpenAPI, compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Синтаксис Python
+        run: python -m compileall -q services mocks scripts tests run_local.py
+
+      - name: Проверка docker-compose.yml и docker-compose.staging.yml
+        env:
+          REGISTRY_PREFIX: ghcr.io/example/smart-home
+          IMAGE_TAG: ci
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.staging.yml config -q
+
+      # Линтинг контрактов: информативный, не блокирует пайплайн (continue-on-error).
+      # Замечания видны в логе; когда контракты будут «чистыми», флаг можно убрать.
+      - name: Линтинг OpenAPI-спецификаций (Redocly)
+        continue-on-error: true
+        run: docker run --rm -v "$PWD:/spec" redocly/cli lint api/*.yaml
+
+  audit:
+    name: Аудит зависимостей (pip-audit)
+    runs-on: ubuntu-latest
+    continue-on-error: true   # информативный этап: найденные уязвимости не блокируют сборку
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: python -m pip install pip-audit
+      - name: Поиск известных уязвимостей в зависимостях сервисов
+        run: pip-audit -r services/requirements.txt
+
+  # ------------------------------------------------------------------------------------------ ТЕСТЫ
+  test:
+    name: Тесты (unit + интеграционные)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip                                   # кэш скачанных пакетов между запусками
+          cache-dependency-path: |
+            requirements-dev.txt
+            services/requirements.txt
+
+      - name: Установка зависимостей
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Модульные тесты
+        env:
+          CI_DEMO_FAIL: ${{ inputs.fail_demo && '1' || '' }}   # при ручном запуске с галочкой тест падает намеренно
+        run: python -m unittest discover -s tests/unit -t . -v
+
+      - name: Интеграционные тесты (вся система с настоящим HTTP, ответы сверяются с OpenAPI)
+        run: coverage run --source=services,mocks -m unittest discover -s tests/integration -t . -v
+
+      - name: Отчёт о покрытии кода
+        run: |
+          coverage report --skip-empty
+          coverage xml
+          {
+            echo "### Покрытие кода тестами"
+            coverage report --skip-empty --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Сохранить отчёт о покрытии как артефакт
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: coverage.xml
+          retention-days: 14
+
+  # ------------------------------------------------------------------------------------------ УПАКОВКА
+  images:
+    name: Образ ${{ matrix.image }}
+    needs: [lint, test]            # образы собираются, только если проверки и тесты прошли
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false             # упал один образ: остальные всё равно показывают свой результат
+      matrix:
+        include:
+          - {image: gateway,            dir: services/gateway,            name: gateway,            port: 8080}
+          - {image: home-service,       dir: services/home-service,       name: home-service,       port: 8001}
+          - {image: telemetry-service,  dir: services/telemetry-service,  name: telemetry-service,  port: 8003}
+          - {image: rules-service,      dir: services/rules-service,      name: rules-service,      port: 8002}
+          - {image: automation-service, dir: services/automation-service, name: automation-service, port: 8004}
+          - {image: journal-service,    dir: services/journal-service,    name: journal-service,    port: 8005}
+          - {image: mock-broker,        dir: mocks/broker,                name: mock-broker,        port: 8090}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Сборка образа
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: services/Dockerfile
+          build-args: |
+            SERVICE_DIR=${{ matrix.dir }}
+            SERVICE_NAME=${{ matrix.name }}
+          load: true               # образ остаётся на раннере для проверки
+          push: false
+          tags: smart-home/${{ matrix.image }}:ci
+          cache-from: type=gha,scope=${{ matrix.image }}          # кэш слоёв Docker между запусками
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      - name: Проверка образа (контейнер стартует и отвечает на /health)
+        run: |
+          docker run -d --name smoke -e PORT=${{ matrix.port }} -p ${{ matrix.port }}:${{ matrix.port }} \
+            smart-home/${{ matrix.image }}:ci
+          for i in $(seq 1 30); do
+            if curl -fsS "http://localhost:${{ matrix.port }}/health"; then echo; exit 0; fi
+            sleep 1
+          done
+          echo "::error::Контейнер не ответил на /health"
+          docker logs smoke
+          exit 1
+
+  # ------------------------------------------------------------------------------------------ CD: ПУБЛИКАЦИЯ
+  publish:
+    name: Публикация ${{ matrix.image }} в GHCR
+    needs: [images]
+    # Публикуем только из main и по тегам v*, но не из pull request
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write              # право загружать образы в GitHub Container Registry
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: gateway,            dir: services/gateway,            name: gateway}
+          - {image: home-service,       dir: services/home-service,       name: home-service}
+          - {image: telemetry-service,  dir: services/telemetry-service,  name: telemetry-service}
+          - {image: rules-service,      dir: services/rules-service,      name: rules-service}
+          - {image: automation-service, dir: services/automation-service, name: automation-service}
+          - {image: journal-service,    dir: services/journal-service,    name: journal-service}
+          - {image: mock-broker,        dir: mocks/broker,                name: mock-broker}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Имя владельца в нижнем регистре (GHCR требует строчные буквы)
+        run: echo "OWNER_LC=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Вход в реестр GHCR (токен выдаётся автоматически, в репозитории секретов нет)
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Теги и метки образа
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ env.OWNER_LC }}/smart-home-${{ matrix.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=short
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Сборка и публикация образа
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: services/Dockerfile
+          build-args: |
+            SERVICE_DIR=${{ matrix.dir }}
+            SERVICE_NAME=${{ matrix.name }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  # ------------------------------------------------------------------------------------------ CD: ДЕПЛОЙ В STAGING
+  deploy-staging:
+    name: Деплой в staging (Docker Compose на раннере)
+    needs: [publish]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging           # в разделе Deployments репозитория появится история деплоев
+    permissions:
+      contents: read
+      packages: read               # скачивать опубликованные образы
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Параметры деплоя
+        run: |
+          echo "OWNER_LC=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Скачать опубликованные образы и запустить систему
+        env:
+          REGISTRY_PREFIX: ghcr.io/${{ env.OWNER_LC }}/smart-home
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.staging.yml pull
+          docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d --no-build
+
+      - name: Дымовой тест (сквозной сценарий через Gateway)
+        run: |
+          python -m pip install requests
+          python scripts/smoke_test.py --gateway http://localhost:8080 --timeout 120
+
+      - name: Логи контейнеров (только при сбое)
+        if: failure()
+        env:
+          REGISTRY_PREFIX: ghcr.io/${{ env.OWNER_LC }}/smart-home
+        run: docker compose -f docker-compose.yml -f docker-compose.staging.yml logs --no-color --tail=200
+
+      - name: Остановить staging-окружение
+        if: always()
+        env:
+          REGISTRY_PREFIX: ghcr.io/${{ env.OWNER_LC }}/smart-home
+        run: docker compose -f docker-compose.yml -f docker-compose.staging.yml down -v
+
+      - name: Итог деплоя
+        if: success()
+        run: |
+          {
+            echo "### Деплой в staging выполнен"
+            echo "Версия образов: \`${IMAGE_TAG}\`"
+            echo "Образы: \`ghcr.io/${OWNER_LC}/smart-home-*\`"
+          } >> "$GITHUB_STEP_SUMMARY"

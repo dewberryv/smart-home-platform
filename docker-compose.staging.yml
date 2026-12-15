@@ -1,0 +1,20 @@
+# Накладывается на docker-compose.yml и заменяет сборку на ГОТОВЫЕ образы из реестра (GHCR).
+# Так CD-этап разворачивает ровно те артефакты, которые опубликовал пайплайн.
+#
+#   REGISTRY_PREFIX=ghcr.io/<владелец>/smart-home IMAGE_TAG=sha-abc1234 \
+#   docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d --no-build
+services:
+  broker:
+    image: ${REGISTRY_PREFIX:?нужна переменная REGISTRY_PREFIX}-mock-broker:${IMAGE_TAG:-latest}
+  home-service:
+    image: ${REGISTRY_PREFIX:?нужна переменная REGISTRY_PREFIX}-home-service:${IMAGE_TAG:-latest}
+  rules-service:
+    image: ${REGISTRY_PREFIX:?нужна переменная REGISTRY_PREFIX}-rules-service:${IMAGE_TAG:-latest}
+  telemetry-service:
+    image: ${REGISTRY_PREFIX:?нужна переменная REGISTRY_PREFIX}-telemetry-service:${IMAGE_TAG:-latest}
+  automation-service:
+    image: ${REGISTRY_PREFIX:?нужна переменная REGISTRY_PREFIX}-automation-service:${IMAGE_TAG:-latest}
+  journal-service:
+    image: ${REGISTRY_PREFIX:?нужна переменная REGISTRY_PREFIX}-journal-service:${IMAGE_TAG:-latest}
+  gateway:
+    image: ${REGISTRY_PREFIX:?нужна переменная REGISTRY_PREFIX}-gateway:${IMAGE_TAG:-latest}
