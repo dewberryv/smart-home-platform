@@ -1,7 +1,7 @@
 # Один Dockerfile для всех сервисов. Что собирать, задаётся аргументами (см. docker-compose.yml):
 #   SERVICE_DIR  папка сервиса в репозитории, например services/home-service
 #   SERVICE_NAME имя папки внутри образа, например home-service
-FROM python:3.12-slim
+FROM python:3.15-slim
 
 ARG SERVICE_DIR
 ARG SERVICE_NAME
