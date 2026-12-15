@@ -2,7 +2,7 @@
 
 **Предметная область:** платформа управления умным домом с автоматической проверкой конфликтов правил.
 
-Студент: _ФИО_ · Группа: _XX-00_
+Студент: Мурашка Виктория · Группа: ВПР43
 
 [![CI/CD](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
 
