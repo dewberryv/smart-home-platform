@@ -2,16 +2,16 @@
 
 Лабораторная работа №5. Пайплайн автоматически проверяет, собирает, публикует и разворачивает систему из лабораторной №4.
 
-[![CI/CD](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI/CD](https://github.com/dewberryv/smart-home-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/dewberryv/smart-home-platform/actions/workflows/ci.yml)
 
 | Что | Ссылка |
 | --- | --- |
-| Работающий пайплайн | https://github.com/OWNER/REPO/actions/workflows/ci.yml |
+| Работающий пайплайн | https://github.com/dewberryv/smart-home-platform/actions/workflows/ci.yml |
 | Конфигурация пайплайна | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) |
-| Опубликованные образы (GHCR) | https://github.com/OWNER?tab=packages&repo_name=REPO |
-| История деплоев в staging | https://github.com/OWNER/REPO/deployments |
+| Опубликованные образы (GHCR) | https://github.com/dewberryv?tab=packages&repo_name=smart-home-platform |
+| История деплоев в staging | https://github.com/dewberryv/smart-home-platform/deployments |
 
-> Ссылки и бейдж с `OWNER/REPO` заменяются на адрес вашего репозитория одной командой: `python scripts/set_repo_links.py`.
+> Ссылки и бейдж с `dewberryv/smart-home-platform` заменяются на адрес вашего репозитория одной командой: `python scripts/set_repo_links.py`.
 
 ## Содержание
 

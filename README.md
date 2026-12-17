@@ -4,7 +4,7 @@
 
 Студент: Мурашка Виктория · Группа: ВПР43
 
-[![CI/CD](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI/CD](https://github.com/dewberryv/smart-home-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/dewberryv/smart-home-platform/actions/workflows/ci.yml)
 
 > Реализация спроектированной системы (лабораторная работа №4): [перейти к разделу](#lab4). CI/CD-пайплайн (лабораторная работа №5): [перейти к разделу](#lab5).
 
@@ -620,9 +620,9 @@ python -m unittest discover -s tests -t . -v
 
 # Лабораторная работа №5. CI/CD
 
-[![CI/CD](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI/CD](https://github.com/dewberryv/smart-home-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/dewberryv/smart-home-platform/actions/workflows/ci.yml)
 
-**Работающий пайплайн:** https://github.com/OWNER/REPO/actions/workflows/ci.yml  
+**Работающий пайплайн:** https://github.com/dewberryv/smart-home-platform/actions/workflows/ci.yml  
 **Подробное описание, схемы, скриншоты и инструкции:** [docs/cicd.md](docs/cicd.md)  
 **Конфигурация:** [.github/workflows/ci.yml](.github/workflows/ci.yml)
 
